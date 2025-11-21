@@ -18,7 +18,7 @@ class _LoginPageState extends State<LoginPage> {
 
   bool _isLoading = false;
 
-  Future<void> _login() async {
+Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isLoading = true);
@@ -26,12 +26,17 @@ class _LoginPageState extends State<LoginPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
 
+      // Clean parent mobile: keep only digits, add 91 if it’s 10 digits
+      String raw = _parentMobileController.text.trim();
+      String digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+      if (digits.length == 10) {
+        digits = '91$digits';
+      }
+      // if it's already 12 and starts with 91, keep it; otherwise just use digits
+
       // Save user + parent mobile
       await prefs.setString('user_name', _userNameController.text.trim());
-      await prefs.setString(
-        'parent_mobile',
-        _parentMobileController.text.trim(),
-      );
+      await prefs.setString('parent_mobile', digits);
 
       if (!mounted) return;
 
@@ -45,6 +50,7 @@ class _LoginPageState extends State<LoginPage> {
       }
     }
   }
+
 
   @override
   Widget build(BuildContext context) {

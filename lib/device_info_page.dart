@@ -30,7 +30,8 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
 
   final GeminiService _geminiService = GeminiService();
   final NotificationService _notificationService = NotificationService();
-  DateTime? _lastAnalysisTime; // to avoid calling LLM too frequently
+ DateTime? _lastAnalysisTime; // cooldown for AI + SMS
+  final Duration _analysisCooldown = const Duration(seconds: 60);
   
   // Data history for graphs (last 20 points)
   final Queue<double> _attentionHistory = Queue();
@@ -53,7 +54,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
 
   void _setupListeners() {
     
-   widget.brainLinkService.brainWaveDataStream.listen((data) async {
+  widget.brainLinkService.brainWaveDataStream.listen((data) async {
       if (data.mac == widget.device.mac) {
         print(
           "EEG DATA → Attention: ${data.attention}, Meditation: ${data.meditation}",
@@ -106,47 +107,9 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
           }
         });
 
-        // AI analysis block
-        _analyzeAndNotify(data);
-
-        // ------------------- SMS LOGIC (Safe Add) -------------------
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          String parentMobile = prefs.getString("parent_mobile") ?? "";
-          String instructorMobile = InstructorPage.instructorMobile;
-
-          final sms = SmsService();
-
-          // Attention Alert
-          if (data.attention != null && data.attention > 60) {
-            String msg =
-                "Attention Alert: Student focus is high (${data.attention}). - BrainLink Monitoring";
-
-            if (parentMobile.isNotEmpty) {
-              sms.sendSms(mobile: parentMobile, message: msg);
-            }
-            sms.sendSms(mobile: instructorMobile, message: msg);
-
-            print("** Attention SMS sent **");
-          }
-
-          // Meditation Alert
-          if (data.meditation != null && data.meditation > 60) {
-            String msg =
-                "Meditation Alert: Student is in deep meditation (${data.meditation}). - BrainLink Monitoring";
-
-            if (parentMobile.isNotEmpty) {
-              sms.sendSms(mobile: parentMobile, message: msg);
-            }
-            sms.sendSms(mobile: instructorMobile, message: msg);
-
-            print("** Meditation SMS sent **");
-          }
-        } catch (e) {
-          print("SMS sending error: $e");
-        }
-        // -----------------------------------------------------------
-      } // END if (data.mac == widget.device.mac)
+        // FINAL: AI + SMS only here
+        await _analyzeAndNotify(data);
+      }
     });
 
     // Listen to gravity data
@@ -199,33 +162,49 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
     });
   }
 
-    Future<void> _analyzeAndNotify(BrainWaveData data) async {
+   Future<void> _analyzeAndNotify(BrainWaveData data) async {
+    // Cooldown: don't spam AI / SMS
     final now = DateTime.now();
-    // analyze at most once every 30 seconds
     if (_lastAnalysisTime != null &&
-        now.difference(_lastAnalysisTime!) < const Duration(seconds: 30)) {
+        now.difference(_lastAnalysisTime!) < _analysisCooldown) {
+      return;
+    }
+
+    // Determine status from thresholds
+    String status = 'neutral';
+    if (data.attention >= 60 && data.meditation < 60) {
+      status = 'attention';
+    } else if (data.meditation >= 60 && data.attention < 60) {
+      status = 'meditation';
+    } else if (data.meditation >= 60 && data.attention >= 60) {
+      // both high → prefer meditation or attention as you like
+      status = 'meditation';
+    }
+
+    if (status == 'neutral') {
+      // Don't send anything if neither attention nor meditation is clearly high
       return;
     }
 
     _lastAnalysisTime = now;
 
     try {
-      final result = await _geminiService.analyzeBrainData(data);
+      // 1) Ask Gemini to explain the state
+      final aiMessage = await _geminiService.analyzeBrainData(
+        data: data,
+        status: status,
+      );
 
-      // Only notify if LLM thinks attention or meditation is relevant
-      if (result.status == 'attention' || result.status == 'meditation') {
-        await _notificationService.sendStatusToParentAndInstructor(
-          status: result.status,
-          message: result.message,
-        );
-      } else {
-        // neutral – you can choose to ignore or still notify
-        // print('Neutral state, skipping notification.');
-      }
+      // 2) Send SMS to parent + instructor
+      await _notificationService.sendStatusToParentAndInstructor(
+        status: status,
+        message: aiMessage,
+      );
     } catch (e) {
       print('Error in LLM analysis / notification: $e');
     }
   }
+
 
 
   Future<void> _disconnect() async {
