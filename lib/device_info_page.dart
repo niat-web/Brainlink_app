@@ -1,3 +1,4 @@
+import 'package:brainlink_poc/email_service.dart';
 import 'package:brainlink_poc/instructor_page.dart';
 import 'package:brainlink_poc/sms_service.dart';
 import 'package:flutter/material.dart';
@@ -26,13 +27,14 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
   BrainWaveData? _latestData;
   GravityData? _latestGravity;
   bool _isConnected = true;
-
+  String parentEmail = "";
+  String parentMobile = "";
 
   final GeminiService _geminiService = GeminiService();
   final NotificationService _notificationService = NotificationService();
- DateTime? _lastAnalysisTime; // cooldown for AI + SMS
+  DateTime? _lastAnalysisTime; // cooldown for AI + SMS
   final Duration _analysisCooldown = const Duration(seconds: 60);
-  
+
   // Data history for graphs (last 20 points)
   final Queue<double> _attentionHistory = Queue();
   final Queue<double> _meditationHistory = Queue();
@@ -50,11 +52,24 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
   void initState() {
     super.initState();
     _setupListeners();
+    _loadParentInfo(); // NEW → loads parent email & mobile once
+
+    // Auto Email every 60 sec
+    // Timer.periodic(Duration(seconds: 60), (timer) async {
+    //   if (_latestData != null) {
+    //     await _sendEmailAuto(_latestData!);
+    //   }
+    // });
+  }
+
+  Future<void> _loadParentInfo() async {
+    final prefs = await SharedPreferences.getInstance();
+    parentEmail = prefs.getString("parent_email") ?? "";
+    parentMobile = prefs.getString("parent_mobile") ?? "";
   }
 
   void _setupListeners() {
-    
-  widget.brainLinkService.brainWaveDataStream.listen((data) async {
+    widget.brainLinkService.brainWaveDataStream.listen((data) async {
       if (data.mac == widget.device.mac) {
         print(
           "EEG DATA → Attention: ${data.attention}, Meditation: ${data.meditation}",
@@ -117,19 +132,19 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
       if (data.mac == widget.device.mac) {
         setState(() {
           _latestGravity = data;
-          
+
           // Update pitch history
           _pitchHistory.add(data.pitch.toDouble());
           if (_pitchHistory.length > _maxDataPoints) {
             _pitchHistory.removeFirst();
           }
-          
+
           // Update yaw history
           _yawHistory.add(data.yaw.toDouble());
           if (_yawHistory.length > _maxDataPoints) {
             _yawHistory.removeFirst();
           }
-          
+
           // Update roll history
           _rollHistory.add(data.roll.toDouble());
           if (_rollHistory.length > _maxDataPoints) {
@@ -142,7 +157,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
     widget.brainLinkService.connectionStatusStream.listen((status) {
       final mac = status['mac'] as String?;
       final statusStr = status['status'] as String?;
-      
+
       if (mac == widget.device.mac) {
         if (statusStr == 'disconnected' || statusStr == 'failed') {
           setState(() {
@@ -162,7 +177,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
     });
   }
 
-   Future<void> _analyzeAndNotify(BrainWaveData data) async {
+  Future<void> _analyzeAndNotify(BrainWaveData data) async {
     // Cooldown: don't spam AI / SMS
     final now = DateTime.now();
     if (_lastAnalysisTime != null &&
@@ -205,13 +220,36 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
     }
   }
 
+  // Future<void> _sendEmailAuto(BrainWaveData data) async {
+  //   final prefs = await SharedPreferences.getInstance();
+  //   final parentEmail = prefs.getString("parent_email") ?? "";
+  //   final instructorEmail = "instructor@gmail.com"; // replace with actual
 
+  //   if (parentEmail.isEmpty) {
+  //     print("❌ No parent email saved!");
+  //     return;
+  //   }
+
+  //   final emailService = EmailService();
+
+  //   await emailService.sendEmail(
+  //     parentEmail: parentEmail,
+  //     instructorEmail: instructorEmail,
+  //     attention: data.attention,
+  //     meditation: data.meditation,
+  //   );
+  // }
 
   Future<void> _disconnect() async {
     await widget.brainLinkService.disconnectDevice(widget.device.mac);
   }
 
-  Widget _buildCompactInfoCard(String label, String value, IconData icon, Color color) {
+  Widget _buildCompactInfoCard(
+    String label,
+    String value,
+    IconData icon,
+    Color color,
+  ) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -232,10 +270,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                 children: [
                   Text(
                     label,
-                    style: TextStyle(
-                      fontSize: 9,
-                      color: Colors.grey[600],
-                    ),
+                    style: TextStyle(fontSize: 9, color: Colors.grey[600]),
                     overflow: TextOverflow.ellipsis,
                     maxLines: 1,
                   ),
@@ -289,10 +324,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                     ),
                     Text(
                       label,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey[600],
-                      ),
+                      style: TextStyle(fontSize: 11, color: Colors.grey[600]),
                     ),
                   ],
                 ),
@@ -304,8 +336,15 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
     );
   }
 
-  Widget _buildDualLineChart(String title, Queue<double> data1, Queue<double> data2, 
-      String label1, String label2, Color color1, Color color2) {
+  Widget _buildDualLineChart(
+    String title,
+    Queue<double> data1,
+    Queue<double> data2,
+    String label1,
+    String label2,
+    Color color1,
+    Color color2,
+  ) {
     if (data1.isEmpty && data2.isEmpty) {
       return Card(
         elevation: 2,
@@ -391,10 +430,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                     drawVerticalLine: false,
                     horizontalInterval: 25,
                     getDrawingHorizontalLine: (value) {
-                      return FlLine(
-                        color: Colors.grey[300]!,
-                        strokeWidth: 1,
-                      );
+                      return FlLine(color: Colors.grey[300]!, strokeWidth: 1);
                     },
                   ),
                   titlesData: FlTitlesData(
@@ -512,10 +548,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
           children: [
             Text(
               title,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
             SizedBox(
@@ -527,10 +560,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                     drawVerticalLine: false,
                     horizontalInterval: 25,
                     getDrawingHorizontalLine: (value) {
-                      return FlLine(
-                        color: Colors.grey[300]!,
-                        strokeWidth: 1,
-                      );
+                      return FlLine(color: Colors.grey[300]!, strokeWidth: 1);
                     },
                   ),
                   titlesData: FlTitlesData(
@@ -598,7 +628,12 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
     );
   }
 
-  Widget _buildDynamicLineChart(String title, Queue<double> data, Color color, {String? unit}) {
+  Widget _buildDynamicLineChart(
+    String title,
+    Queue<double> data,
+    Color color, {
+    String? unit,
+  }) {
     if (data.isEmpty) {
       return Card(
         elevation: 2,
@@ -625,13 +660,13 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
     // Calculate dynamic min and max
     double minY = data.reduce((a, b) => a < b ? a : b);
     double maxY = data.reduce((a, b) => a > b ? a : b);
-    
+
     // Add padding to the range
     double range = maxY - minY;
     if (range == 0) range = 10; // Avoid division by zero
     minY = (minY - range * 0.2).clamp(0, double.infinity);
     maxY = maxY + range * 0.2;
-    
+
     // Calculate appropriate interval
     double interval = (maxY - minY) / 4;
     if (interval < 1) interval = 1;
@@ -646,10 +681,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
           children: [
             Text(
               title,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
             SizedBox(
@@ -660,10 +692,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                     show: true,
                     drawVerticalLine: false,
                     getDrawingHorizontalLine: (value) {
-                      return FlLine(
-                        color: Colors.grey[300]!,
-                        strokeWidth: 1,
-                      );
+                      return FlLine(color: Colors.grey[300]!, strokeWidth: 1);
                     },
                   ),
                   titlesData: FlTitlesData(
@@ -673,7 +702,9 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                         reservedSize: 35,
                         getTitlesWidget: (value, meta) {
                           return Text(
-                            unit != null ? '${value.toInt()}$unit' : value.toInt().toString(),
+                            unit != null
+                                ? '${value.toInt()}$unit'
+                                : value.toInt().toString(),
                             style: const TextStyle(fontSize: 9),
                           );
                         },
@@ -730,8 +761,18 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
     );
   }
 
-  Widget _buildTripleLineChart(String title, Queue<double> data1, Queue<double> data2, Queue<double> data3,
-      String label1, String label2, String label3, Color color1, Color color2, Color color3) {
+  Widget _buildTripleLineChart(
+    String title,
+    Queue<double> data1,
+    Queue<double> data2,
+    Queue<double> data3,
+    String label1,
+    String label2,
+    String label3,
+    Color color1,
+    Color color2,
+    Color color3,
+  ) {
     if (data1.isEmpty && data2.isEmpty && data3.isEmpty) {
       return Card(
         elevation: 2,
@@ -863,10 +904,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                     show: true,
                     drawVerticalLine: false,
                     getDrawingHorizontalLine: (value) {
-                      return FlLine(
-                        color: Colors.grey[300]!,
-                        strokeWidth: 1,
-                      );
+                      return FlLine(color: Colors.grey[300]!, strokeWidth: 1);
                     },
                   ),
                   titlesData: FlTitlesData(
@@ -975,11 +1013,23 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
       {'name': 'Delta', 'value': _latestData!.delta, 'color': Colors.indigo},
       {'name': 'Theta', 'value': _latestData!.theta, 'color': Colors.blue},
       {'name': 'L-Alpha', 'value': _latestData!.lowAlpha, 'color': Colors.cyan},
-      {'name': 'H-Alpha', 'value': _latestData!.highAlpha, 'color': Colors.teal},
+      {
+        'name': 'H-Alpha',
+        'value': _latestData!.highAlpha,
+        'color': Colors.teal,
+      },
       {'name': 'L-Beta', 'value': _latestData!.lowBeta, 'color': Colors.green},
       {'name': 'H-Beta', 'value': _latestData!.highBeta, 'color': Colors.lime},
-      {'name': 'L-Gamma', 'value': _latestData!.lowGamma, 'color': Colors.orange},
-      {'name': 'M-Gamma', 'value': _latestData!.middleGamma, 'color': Colors.deepOrange},
+      {
+        'name': 'L-Gamma',
+        'value': _latestData!.lowGamma,
+        'color': Colors.orange,
+      },
+      {
+        'name': 'M-Gamma',
+        'value': _latestData!.middleGamma,
+        'color': Colors.deepOrange,
+      },
     ];
 
     return Card(
@@ -987,71 +1037,71 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
       child: Padding(
         padding: const EdgeInsets.all(12.0),
         child: LayoutBuilder(
-              builder: (context, constraints) {
-                // Calculate responsive column count
-                int crossAxisCount = 4;
-                if (constraints.maxWidth < 400) {
-                  crossAxisCount = 3;
-                }
-                if (constraints.maxWidth < 300) {
-                  crossAxisCount = 2;
-                }
-                
-                return GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: crossAxisCount,
-                    childAspectRatio: 1.3,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
+          builder: (context, constraints) {
+            // Calculate responsive column count
+            int crossAxisCount = 4;
+            if (constraints.maxWidth < 400) {
+              crossAxisCount = 3;
+            }
+            if (constraints.maxWidth < 300) {
+              crossAxisCount = 2;
+            }
+
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                childAspectRatio: 1.3,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 8,
+              ),
+              itemCount: bands.length,
+              itemBuilder: (context, index) {
+                final band = bands[index];
+                return Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: (band['color'] as Color).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: (band['color'] as Color).withOpacity(0.3),
+                    ),
                   ),
-                  itemCount: bands.length,
-                  itemBuilder: (context, index) {
-                    final band = bands[index];
-                    return Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: (band['color'] as Color).withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: (band['color'] as Color).withOpacity(0.3),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          band['name'] as String,
+                          style: const TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              band['name'] as String,
-                              style: const TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w500,
-                              ),
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
+                      const SizedBox(height: 2),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '${band['value']}',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                '${band['value']}',
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    );
-                  },
+                    ],
+                  ),
                 );
               },
-            ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1104,19 +1154,13 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                     const SizedBox(height: 16),
                     Text(
                       'Waiting for data from ${widget.device.name}...',
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: Colors.grey[600],
-                      ),
+                      style: TextStyle(fontSize: 16, color: Colors.grey[600]),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 8),
                     Text(
                       'Make sure the device is properly worn',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey[500],
-                      ),
+                      style: TextStyle(fontSize: 14, color: Colors.grey[500]),
                       textAlign: TextAlign.center,
                     ),
                   ],
@@ -1167,7 +1211,11 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.warning, color: Colors.orange, size: 20),
+                          const Icon(
+                            Icons.warning,
+                            color: Colors.orange,
+                            size: 20,
+                          ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Column(
@@ -1195,10 +1243,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 1. Mental States
                   const Text(
                     'Mental States',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -1221,10 +1266,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 2. Real-Time Analysis
                   const Text(
                     'Real-Time Analysis',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   _buildDualLineChart(
@@ -1241,10 +1283,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 3. Mental Effort
                   const Text(
                     'Mental Effort',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   _buildLineChart(
@@ -1257,10 +1296,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 4. Heartbeat
                   const Text(
                     'Heartbeat',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   _buildDynamicLineChart(
@@ -1274,10 +1310,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 5. HRV
                   const Text(
                     'HRV (Heart Rate Variability)',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   _buildDynamicLineChart(
@@ -1291,13 +1324,12 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 6. Head Movement
                   const Text(
                     'Head Movement',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
-                  if (_pitchHistory.isNotEmpty || _yawHistory.isNotEmpty || _rollHistory.isNotEmpty)
+                  if (_pitchHistory.isNotEmpty ||
+                      _yawHistory.isNotEmpty ||
+                      _rollHistory.isNotEmpty)
                     _buildTripleLineChart(
                       'Head Movement (Pitch, Yaw, Roll)',
                       _pitchHistory,
@@ -1315,10 +1347,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 7. Brainwave Bands
                   const Text(
                     'Brainwave Bands',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   _buildBandValuesGrid(),
@@ -1327,10 +1356,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 8. Familiarity
                   const Text(
                     'Familiarity',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   _buildLineChart(
@@ -1343,10 +1369,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                   // 9. Appreciation
                   const Text(
                     'Appreciation',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   _buildLineChart(
